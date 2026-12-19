@@ -1,0 +1,51 @@
+{
+  "name": "oura-mcp-worker",
+  "version": "1.0.0",
+  "description": "Personal, read-only Streamable HTTP MCP server for the Oura Ring API v2 on Cloudflare Workers",
+  "license": "MIT",
+  "private": false,
+  "type": "module",
+  "engines": {
+    "node": ">=20.3"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "cf-typegen": "wrangler types"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^22.19.2",
+    "eslint": "^10.17.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "OURA_CLIENT_ID": {
+        "description": "OAuth client ID from your personal Oura application at [Oura Developer Portal](https://developer.ouraring.com/applications)."
+      },
+      "OURA_CLIENT_SECRET": {
+        "description": "OAuth client secret from the same Oura application. Keep this secret."
+      },
+      "MCP_BEARER_TOKEN": {
+        "description": "Random bearer token that protects `/mcp` and `/auth`. Generate one with `openssl rand -hex 32`."
+      },
+      "OURA_TOKENS": {
+        "description": "Cloudflare KV namespace that stores the Oura OAuth tokens and CSRF state for this personal Worker."
+      }
+    }
+  }
+}

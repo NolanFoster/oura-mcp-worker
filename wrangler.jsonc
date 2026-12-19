@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "oura-mcp-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  // KV binding for Oura OAuth tokens and CSRF state.
+  // No namespace id is committed: Wrangler and Deploy to Cloudflare auto-provision
+  // a namespace for this binding. After the first `wrangler deploy`, Wrangler may
+  // write the generated id back into this file — that id is account-specific.
+  "kv_namespaces": [
+    {
+      "binding": "OURA_TOKENS"
+    }
+  ]
+}
