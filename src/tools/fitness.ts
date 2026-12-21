@@ -70,7 +70,7 @@ async function fitness(ctx: ToolContext, months: number) {
 
   if (!vo2.length && !f.missingScopes.has("heart_health")) {
     notes.push(
-      "No VO2 max estimates in this window. Oura estimates VO2 max (Cardio Capacity) from outdoor walks with the ring; none were recorded.",
+      "No VO2 max estimates in this window. Oura derives VO2 max (Cardio Capacity) from qualifying outdoor walks with the ring, so estimates only appear after enough such walks.",
     );
   }
   if (!cva.length && !f.missingScopes.has("heart_health")) notes.push("No cardiovascular age data in this window.");
