@@ -83,4 +83,21 @@ describe("Oura API client", () => {
       ouraGet(env, "/v2/usercollection/personal_info", {}, { fetchImpl }),
     ).resolves.toEqual({ id: "user-1" });
   });
+
+  it("reports a missing Oura scope without trying to refresh the token", async () => {
+    const env = createTestEnv();
+    await seedTokens(env);
+    const calls: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return Response.json({ detail: "Token is not authorized access heart_health scope." }, { status: 401 });
+    }) as unknown as typeof fetch;
+
+    await expect(ouraGet(env, "/v2/usercollection/vO2_max", {}, { fetchImpl })).rejects.toMatchObject({
+      name: "MissingScopeError",
+      scope: "heart_health",
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls.some((url) => url.includes("/oauth/token"))).toBe(false);
+  });
 });

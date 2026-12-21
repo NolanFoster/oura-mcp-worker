@@ -3,7 +3,7 @@
   "name": "oura-mcp-worker",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-19",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "observability": {
     "enabled": true
   },
@@ -14,6 +14,10 @@
   "kv_namespaces": [
     {
       "binding": "OURA_TOKENS"
+    },
+    {
+      // MCP client registrations, grants and tokens (workers-oauth-provider). Auto-provisioned on deploy.
+      "binding": "OAUTH_KV"
     }
   ]
 }

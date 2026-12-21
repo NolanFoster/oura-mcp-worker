@@ -1,4 +1,7 @@
 # Copy to .dev.vars for local `wrangler dev`. Never commit real values.
 OURA_CLIENT_ID=
 OURA_CLIENT_SECRET=
+# Optional: static bearer for header-capable MCP clients and /auth.
 MCP_BEARER_TOKEN=
+# Optional: pin the Oura account allowed to sign in (otherwise the first account is claimed).
+OURA_OWNER_ID=
