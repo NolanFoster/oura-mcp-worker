@@ -2,7 +2,7 @@
 
 Personal, **read-only** remote [MCP](https://modelcontextprotocol.io/) server for the [Oura Ring API v2](https://cloud.ouraring.com/v2/docs), implemented as a TypeScript Cloudflare Worker.
 
-The Worker exposes a Streamable HTTP MCP endpoint at `/mcp`, completes Oura OAuth2 once, stores tokens in Cloudflare KV, and refreshes them automatically. Every MCP tool is annotated `readOnlyHint: true` and the Oura client only issues `GET` requests to `/v2/usercollection/...`.
+The Worker exposes a Streamable HTTP MCP endpoint at `/mcp` protected by **MCP OAuth**, so it works as a Claude.ai / Claude Desktop custom connector with no headers. Connecting a client signs you in to Oura; only the owner's Oura account is accepted. Oura tokens are stored in Cloudflare KV and refreshed automatically. Every MCP tool is annotated `readOnlyHint: true` and the Oura client only issues `GET` requests to `/v2/usercollection/...`.
 
 This project is meant to be deployed with **Wrangler to Cloudflare Workers**. It is not a Grok Build app.
 
@@ -14,35 +14,45 @@ If you fork or rename this repository, update the Deploy button URL to your publ
 
 | Route | Auth | Purpose |
 | --- | --- | --- |
-| `GET /health` | none | Liveness plus whether Oura tokens are stored. No secrets or health payloads. |
-| `GET /auth` | `MCP_BEARER_TOKEN` as `Authorization: Bearer …` or `?token=` | Starts the one-time Oura OAuth flow. CSRF `state` is stored in KV. |
-| `GET /callback` | OAuth `state` | Exchanges the authorization code and writes tokens to KV. |
-| `/mcp` | `Authorization: Bearer <MCP_BEARER_TOKEN>` | Streamable HTTP MCP server. |
+| `/mcp` | MCP OAuth access token, or optional `MCP_BEARER_TOKEN` | Streamable HTTP MCP server. Unauthenticated requests get a `401` pointing at the OAuth metadata. |
+| `GET/POST /authorize` | Consent page, then Oura sign-in | Shows which client is asking and where access goes, then hands off to Oura. |
+| `GET /callback` | OAuth `state` bound to your browser | Exchanges the Oura code, checks the owner, stores tokens, completes the MCP grant. |
+| `/token`, `/register`, `/.well-known/*` | n/a | Served by [`workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider): token issuance and refresh, dynamic client registration, discovery metadata. |
+| `GET /health` | none | Liveness plus whether Oura tokens are stored. |
+| `GET /auth` | `MCP_BEARER_TOKEN` | Optional legacy setup: Oura sign-in without an MCP client. |
+
+### Who can connect
+
+Anyone can register an MCP client, but every authorization ends with an Oura sign-in, and the Worker reads the Oura account id from `personal_info` before storing anything:
+
+- If `OURA_OWNER_ID` is set, only that account is accepted.
+- Otherwise the **first** Oura account to sign in is claimed as owner (stored in KV as `oura:owner`). Connect your own client right after deploying.
+- Any other account gets `403 Access denied`; its tokens are discarded and no MCP grant is issued.
+
+To reset the owner: `npx wrangler kv key delete --binding OURA_TOKENS oura:owner --remote`.
 
 ### MCP tools
 
-| Tool | Oura endpoint |
+Tools are shaped around the questions people ask, not around Oura's endpoints. Each one fetches and combines what it needs, interprets it (score bands, limiting factors, personal baselines, local times, human durations) and returns a compact answer (typically 1–4 KB) as both JSON text and `structuredContent` with an `outputSchema`.
+
+| Tool | Answers |
 | --- | --- |
-| `get_personal_info` | `GET /v2/usercollection/personal_info` |
-| `get_daily_sleep` | `GET /v2/usercollection/daily_sleep` |
-| `get_sleep` | `GET /v2/usercollection/sleep` |
-| `get_daily_readiness` | `GET /v2/usercollection/daily_readiness` |
-| `get_daily_activity` | `GET /v2/usercollection/daily_activity` |
-| `get_daily_stress` | `GET /v2/usercollection/daily_stress` |
-| `get_daily_resilience` | `GET /v2/usercollection/daily_resilience` |
-| `get_daily_spo2` | `GET /v2/usercollection/daily_spo2` |
-| `get_heartrate` | `GET /v2/usercollection/heartrate` |
-| `get_workouts` | `GET /v2/usercollection/workout` |
-| `get_sessions` | `GET /v2/usercollection/session` |
-| `get_tags` | `GET /v2/usercollection/enhanced_tag` |
+| `get_daily_briefing` | "How am I doing today?" Readiness, last night's sleep, yesterday's activity, stress, resilience, SpO2, bedtime guidance, and metrics unusual vs the user's 28-day baseline. |
+| `analyze_sleep` | Sleep over up to 31 nights (scores, what limited them, stages, HR/HRV, consistency), or one night in depth with a stage timeline and hourly HR/HRV. |
+| `get_trends` | "Is my HRV improving?" Weekly/monthly averages for any of 19 metrics, compared with the previous period, judged better/worse. |
+| `compare_tag_impact` | "Does alcohol hurt my sleep?" Night/morning after tagged days vs other days, with sample sizes. |
+| `review_activity` | Steps, calories, intensity, workouts and sessions over up to 92 days. |
+| `get_heart_rate` | Heart rate for a day or window (e.g. a workout), bucketed hourly/15min/5min, by context. |
+| `get_fitness_markers` | VO2 max, cardiovascular age vs actual age, long-term resilience. |
+| `check_data_status` | Why data is missing: last sync, battery, ring, Rest Mode, granted permissions. |
+| `query_oura_raw` | Escape hatch: raw records for one collection (time series stripped by default). |
 
-### Date handling
+All tools are annotated `readOnlyHint: true`; the Oura client only issues `GET` requests to allowlisted `/v2/usercollection/...` paths. A missing Oura permission never fails a whole answer: the affected part is omitted and the result's `notes` say how to fix it.
 
-- Tool `start_date` and `end_date` are **inclusive** calendar dates (`YYYY-MM-DD`).
-- If both are omitted, the Worker uses the **last 7 days including today (UTC)**.
-- Oura's API `end_date` is **exclusive** on several endpoints (notably daily activity, sleep periods, and workouts). This server therefore sends the day **after** your inclusive `end_date`.
-- Example: asking for `start_date=2026-12-01` and `end_date=2026-12-07` calls Oura with `start_date=2026-12-01&end_date=2026-12-08`.
-- `get_heartrate` accepts RFC 3339 datetimes, or the same inclusive dates expanded to UTC midnight bounds.
+### Dates
+
+- Dates are the user's **local** days (`YYYY-MM-DD`), detected from the timezone offset Oura stamps on their data. A night's sleep is filed under the day it ended.
+- Ranges are inclusive. Oura's `end_date` is exclusive on some endpoints, so the server requests one extra day and filters back.
 
 Oura retired Personal Access Tokens in December 2025. This Worker uses the OAuth2 authorization-code flow with PKCE.
 
@@ -66,11 +76,11 @@ Oura retired Personal Access Tokens in December 2025. This Worker uses the OAuth
 
    If you use a custom domain, register `https://<your-domain>/callback` instead.
 
-Request scopes used by this Worker: `personal daily heartrate workout tag session spo2`.
+Request scopes used by this Worker: `personal daily heartrate workout tag session spo2 heart_health stress ring_configuration` (the last three are required by the API for VO2 max/cardiovascular age, resilience, and ring/battery data).
 
 ## 2. Create the KV namespace
 
-`wrangler.jsonc` binds KV as `OURA_TOKENS` and does **not** hardcode an account-specific namespace id. Wrangler and the Deploy to Cloudflare button auto-provision the namespace.
+`wrangler.jsonc` binds two KV namespaces, `OURA_TOKENS` (Oura tokens) and `OAUTH_KV` (MCP OAuth state), and does **not** hardcode an account-specific namespace id. Wrangler and the Deploy to Cloudflare button auto-provision the namespace.
 
 To create it yourself:
 
@@ -85,10 +95,13 @@ If Wrangler writes a generated `id` into `wrangler.jsonc` after deploy, that id 
 ```bash
 npx wrangler secret put OURA_CLIENT_ID
 npx wrangler secret put OURA_CLIENT_SECRET
+# Optional: static bearer for header-capable clients such as Claude Code
 npx wrangler secret put MCP_BEARER_TOKEN
+# Optional: pin the owner's Oura account id
+npx wrangler secret put OURA_OWNER_ID
 ```
 
-Generate the MCP bearer token with:
+Generate the optional MCP bearer token with:
 
 ```bash
 openssl rand -hex 32
@@ -111,43 +124,24 @@ After deploy, confirm:
 curl https://<your-worker-subdomain>.workers.dev/health
 ```
 
-## 5. Run the one-time `/auth` flow
+## 5. Connect an MCP client
 
-`/auth` is protected so a random visitor cannot overwrite the stored Oura token.
-
-Open this URL in a browser (query token is accepted because the Oura redirect is a top-level navigation):
-
-```text
-https://<your-worker-subdomain>.workers.dev/auth?token=<MCP_BEARER_TOKEN>
-```
-
-Alternatively send `Authorization: Bearer <MCP_BEARER_TOKEN>`.
-
-Sign in to Oura, approve the requested scopes, and wait for the success page. Tokens are stored in KV. Access tokens are refreshed automatically when they are expired or within five minutes of expiry. Refresh writes the new access/refresh pair as a single KV value.
-
-## 6. Connect an MCP client
-
-Point a Streamable HTTP MCP client at:
+**Claude.ai / Claude Desktop:** add a custom connector with URL
 
 ```text
 https://<your-worker-subdomain>.workers.dev/mcp
 ```
 
-Send:
+Leave the OAuth client fields empty. Claude registers itself, you approve the consent page, sign in to Oura, and you're connected. The first Oura account to sign in becomes the owner (see [Who can connect](#who-can-connect)).
 
-```http
-Authorization: Bearer <MCP_BEARER_TOKEN>
-```
-
-Example with curl (legacy `initialize`):
+**Claude Code / header-capable clients:** either let the client run the same OAuth flow, or, if you set `MCP_BEARER_TOKEN`, send it directly:
 
 ```bash
-curl -s https://<your-worker-subdomain>.workers.dev/mcp \
-  -H "Authorization: Bearer $MCP_BEARER_TOKEN" \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0.0.0"}}}'
+claude mcp add --transport http oura https://<your-worker-subdomain>.workers.dev/mcp \
+  --header "Authorization: Bearer $MCP_BEARER_TOKEN"
 ```
+
+The bearer path reads the Oura tokens stored by the owner's sign-in, so complete one OAuth connection (or `/auth?token=<MCP_BEARER_TOKEN>`) first.
 
 ## Local development
 
@@ -177,9 +171,10 @@ Create a Cloudflare API token with **Edit Cloudflare Workers** permission and st
 
 ## Security notes
 
-- `/mcp` requires a bearer token compared with a timing-safe equality check.
-- `/auth` requires the same secret so visitors cannot start a new OAuth grant.
-- `/callback` accepts a grant only when the CSRF `state` exists in KV, then deletes that state.
+- `/mcp` accepts only access tokens issued by this Worker for its own `/mcp` resource, or the optional static bearer (timing-safe comparison).
+- The consent page names the client and the redirect host, can't be framed, and its form is bound to the browser with a `__Host-` cookie; the Oura `state` exists only after consent and is browser-bound too.
+- Oura tokens are stored only after the Oura account passes the owner check.
+- MCP tokens, codes and secrets are stored in KV only as hashes; grant props are encrypted.
 - The Oura client refuses non-GET methods and any path outside the allowlisted `/v2/usercollection/...` routes.
 - Logs record event names, paths, and HTTP status codes. They never include tokens, client secrets, or Oura health payloads.
 

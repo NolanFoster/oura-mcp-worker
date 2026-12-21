@@ -7,7 +7,7 @@ import {
   readTokens,
   saveOAuthState,
 } from "../src/tokens";
-import { createTestEnv, jsonRequest, seedTokens } from "./helpers";
+import { createTestEnv, fakeOura, jsonRequest, seedTokens } from "./helpers";
 
 describe("OAuth state, callback, and token refresh", () => {
   it("stores CSRF state in KV and includes it on the authorize redirect", async () => {
@@ -54,20 +54,17 @@ describe("OAuth state, callback, and token refresh", () => {
       created_at: Date.now(),
     });
 
+    const oura = fakeOura();
     const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      expect(String(input)).toBe("https://api.ouraring.com/oauth/token");
-      expect(init?.method).toBe("POST");
-      const body = String(init?.body);
-      expect(body).toContain("grant_type=authorization_code");
-      expect(body).toContain("code=auth-code");
-      expect(body).toContain("code_verifier=verifier-1");
-      expect(body).not.toContain("access-token");
-      return Response.json({
-        token_type: "bearer",
-        access_token: "new-access",
-        refresh_token: "new-refresh",
-        expires_in: 86400,
-      });
+      if (String(input) === "https://api.ouraring.com/oauth/token") {
+        expect(init?.method).toBe("POST");
+        const body = String(init?.body);
+        expect(body).toContain("grant_type=authorization_code");
+        expect(body).toContain("code=auth-code");
+        expect(body).toContain("code_verifier=verifier-1");
+        expect(body).not.toContain("access-token");
+      }
+      return oura(input, init);
     }) as unknown as typeof fetch;
 
     const response = await handleRequest(

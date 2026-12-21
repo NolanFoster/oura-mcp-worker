@@ -12,6 +12,9 @@ import { logError, logInfo, logWarn } from "./log";
 
 export { TOKEN_KEY };
 
+export const NOT_AUTHORIZED_MESSAGE =
+  "Oura is not authorized yet. Connect this server from your MCP client (or visit /auth) and sign in to Oura.";
+
 export interface StoredTokens {
   access_token: string;
   refresh_token: string;
@@ -130,10 +133,8 @@ export async function exchangeAuthorizationCode(
     code_verifier: input.code_verifier,
   });
   const payload = await postToken(body, fetchImpl);
-  const tokens = tokensFromEndpoint(payload);
-  await writeTokens(env, tokens);
-  logInfo("oauth_tokens_stored", { grant: "authorization_code" });
-  return tokens;
+  // Not persisted here: the caller stores the tokens only after the Oura account passes the owner check.
+  return tokensFromEndpoint(payload);
 }
 
 export async function getValidAccessToken(
@@ -143,7 +144,7 @@ export async function getValidAccessToken(
 ): Promise<string> {
   const current = await readTokens(env);
   if (!current) {
-    throw new TokenError("Oura is not authorized yet. Visit /auth to complete the one-time OAuth flow.");
+    throw new TokenError(NOT_AUTHORIZED_MESSAGE);
   }
   if (!isNearExpiry(current, now)) {
     return current.access_token;
