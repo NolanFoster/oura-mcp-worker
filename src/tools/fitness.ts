@@ -68,7 +68,11 @@ async function fitness(ctx: ToolContext, months: number) {
   const firstCva = cva.find((c) => c.vascular_age != null);
   const latestRes = resilience.at(-1);
 
-  if (!vo2.length && !f.missingScopes.has("heart_health")) notes.push("No VO2 max estimates in this window.");
+  if (!vo2.length && !f.missingScopes.has("heart_health")) {
+    notes.push(
+      "No VO2 max estimates in this window. Oura estimates VO2 max (Cardio Capacity) from outdoor walks with the ring; none were recorded.",
+    );
+  }
   if (!cva.length && !f.missingScopes.has("heart_health")) notes.push("No cardiovascular age data in this window.");
 
   return compact({

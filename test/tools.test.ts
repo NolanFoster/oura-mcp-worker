@@ -148,6 +148,18 @@ describe("intent-based Oura tools", () => {
     expect(bedtime.period_avg).toMatch(/^23:\d{2}$/);
   });
 
+  it("get_trends bucket=day returns one value per day, e.g. readiness by day", async () => {
+    const mcp = await connect(fakeOuraApi(monthOfData(30)));
+    const { data } = await call(mcp, "get_trends", { metrics: ["readiness_score"], weeks: 1, bucket: "day" });
+    const readiness = data.metrics[0];
+    expect(readiness.buckets).toHaveLength(7);
+    expect(readiness.buckets.at(-1)).toEqual({ day: TODAY, value: 50 });
+    expect(readiness.period_avg).toBeDefined();
+
+    const tooLong = await call(mcp, "get_trends", { metrics: ["steps"], weeks: 8, bucket: "day" });
+    expect(tooLong.error).toMatch(/limited to 5 weeks/);
+  });
+
   it("compare_tag_impact lists logged tags, then measures the morning after", async () => {
     const mcp = await connect(fakeOuraApi(monthOfData(60)));
     const listed = await call(mcp, "compare_tag_impact");
