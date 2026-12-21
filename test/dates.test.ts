@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addUtcDays, DateInputError, isIsoDate, isIsoDateTime } from "../src/dates";
-import { localToday, mainSleepByDay, resolveRange, type SleepPeriod } from "../src/insights/data";
+import { localToday, mainSleepByDay, resolveRange, type EnhancedTag, type SleepPeriod } from "../src/insights/data";
+import { effectDaysFor } from "../src/tools/tags";
 
 describe("dates and ranges", () => {
   it("validates calendar dates and RFC 3339 timestamps", () => {
@@ -43,5 +44,22 @@ describe("dates and ranges", () => {
     expect(withLong.get("2026-12-20")?.naps.map((p) => p.id)).toEqual(["a"]);
     const noLong = mainSleepByDay([period("a", "sleep", 900), period("b", "sleep", 20000), period("c", "deleted", 99999)]);
     expect(noLong.get("2026-12-20")?.main.id).toBe("b");
+  });
+
+  it("maps tags to the mornings they affect, spanning multi-day tags and clipping to the window", () => {
+    const tag = (start_day: string, end_day: string | null): EnhancedTag => ({
+      id: start_day,
+      tag_type_code: "tag_generic_alcohol",
+      custom_name: null,
+      comment: null,
+      start_day,
+      end_day,
+      start_time: `${start_day}T20:00:00-08:00`,
+    });
+    const window = { start: "2026-12-01", end: "2026-12-21" };
+    expect([...effectDaysFor([tag("2026-12-05", null)], window)]).toEqual(["2026-12-06"]);
+    expect([...effectDaysFor([tag("2026-12-05", "2026-12-07")], window)]).toEqual(["2026-12-06", "2026-12-07", "2026-12-08"]);
+    expect([...effectDaysFor([tag("2026-12-21", "2026-12-21")], window)]).toEqual([]);
+    expect([...effectDaysFor([tag("2026-12-05", "2026-12-01")], window)]).toEqual(["2026-12-06"]);
   });
 });

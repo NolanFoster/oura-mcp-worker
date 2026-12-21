@@ -4,7 +4,7 @@ import { requireMcpBearer, requireSetupAuth } from "./auth";
 import { timingSafeEqualString } from "./crypto";
 import { MCP_SCOPES, type Env, type McpAuthProps } from "./env";
 import { jsonResponse, methodNotAllowed, textResponse } from "./http";
-import { logError } from "./log";
+import { logError, logWarn } from "./log";
 import { createOuraMcpServer } from "./mcp";
 import { handleAuthCallback, handleAuthorize, handleAuthStart } from "./oauth";
 import { getOwnerId } from "./owner";
@@ -27,7 +27,7 @@ function providerFor(origin: string): OAuthProvider<Env> {
       apiHandler: {
         fetch(request, env, ctx) {
           const props = (ctx as ExecutionContext & { props?: McpAuthProps }).props;
-          return handleMcp(request, env, fetch, props);
+          return handleAuthorizedMcp(request, env, props, origin);
         },
       },
       defaultHandler: {
@@ -67,6 +67,28 @@ export default {
     return providerFor(new URL(request.url).origin).fetch(request, env, ctx);
   },
 } satisfies ExportedHandler<Env>;
+
+/**
+ * Every tool reads the single stored Oura token, so a grant is only valid while the Oura account
+ * it was issued to is still the owner. After an owner reset or an OURA_OWNER_ID change, older
+ * grants are refused with invalid_token and the client must re-authorize (and pass the owner check).
+ */
+export async function handleAuthorizedMcp(
+  request: Request,
+  env: Env,
+  props: McpAuthProps | undefined,
+  origin: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  if (!props || (props.via === "oauth" && props.ouraUserId !== (await getOwnerId(env)))) {
+    logWarn("mcp_grant_owner_mismatch");
+    const description = "This authorization belongs to a previous owner. Reconnect to authorize again.";
+    return jsonResponse({ error: "invalid_token", error_description: description }, 401, {
+      "www-authenticate": `Bearer error="invalid_token", error_description="${description}", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
+    });
+  }
+  return handleMcp(request, env, fetchImpl, props);
+}
 
 async function handleMcp(
   request: Request,

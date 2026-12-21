@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OWNER_KEY } from "../src/env";
-import { handleRequest } from "../src/index";
+import { handleAuthorizedMcp, handleRequest } from "../src/index";
 import { readTokens } from "../src/tokens";
 import { createTestEnv, fakeOura, seedTokens } from "./helpers";
 
@@ -139,5 +139,57 @@ describe("MCP OAuth: consent, Oura sign-in, owner check", () => {
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toContain("error=access_denied");
     expect(env.oauth.completed).toBeNull();
+  });
+
+  describe("grants after an ownership change", () => {
+    const initialize = () =>
+      new Request(`${ORIGIN}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } },
+        }),
+      });
+
+    it("serves a grant issued to the current owner", async () => {
+      const env = createTestEnv();
+      await env.OURA_TOKENS.put(OWNER_KEY, "owner-1");
+      const response = await handleAuthorizedMcp(initialize(), env, { ouraUserId: "owner-1", via: "oauth" }, ORIGIN);
+      expect(response.status).toBe(200);
+    });
+
+    it("refuses a previous owner's grant after the owner is reset or re-claimed", async () => {
+      const env = createTestEnv();
+      const props = { ouraUserId: "owner-1", via: "oauth" } as const;
+
+      const reset = await handleAuthorizedMcp(initialize(), env, props, ORIGIN);
+      expect(reset.status).toBe(401);
+
+      await env.OURA_TOKENS.put(OWNER_KEY, "owner-2");
+      const reclaimed = await handleAuthorizedMcp(initialize(), env, props, ORIGIN);
+      expect(reclaimed.status).toBe(401);
+      expect(reclaimed.headers.get("www-authenticate")).toContain('error="invalid_token"');
+      expect(reclaimed.headers.get("www-authenticate")).toContain(
+        `resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`,
+      );
+    });
+
+    it("refuses grants when OURA_OWNER_ID now pins a different account", async () => {
+      const env = createTestEnv({ OURA_OWNER_ID: "owner-2" });
+      await env.OURA_TOKENS.put(OWNER_KEY, "owner-1");
+      const response = await handleAuthorizedMcp(initialize(), env, { ouraUserId: "owner-1", via: "oauth" }, ORIGIN);
+      expect(response.status).toBe(401);
+    });
+
+    it("keeps accepting the operator's static bearer and fails closed without props", async () => {
+      const env = createTestEnv();
+      const bearer = await handleAuthorizedMcp(initialize(), env, { ouraUserId: "", via: "bearer" }, ORIGIN);
+      expect(bearer.status).toBe(200);
+      const none = await handleAuthorizedMcp(initialize(), env, undefined, ORIGIN);
+      expect(none.status).toBe(401);
+    });
   });
 });

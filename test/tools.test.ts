@@ -164,6 +164,29 @@ describe("intent-based Oura tools", () => {
     expect(missing.data.notes.join(" ")).toContain("available_tags");
   });
 
+  it("compare_tag_impact counts every morning covered by a multi-day tag", async () => {
+    const fx = monthOfData(60);
+    // A 3-day tag (Dec 1-3) affects the mornings of Dec 2, 3 and 4.
+    fx.enhanced_tag = [
+      { id: "trip", tag_type_code: "tag_generic_travel", custom_name: null, comment: "", start_day: "2026-12-01", end_day: "2026-12-03", start_time: "2026-12-01T09:00:00-08:00" },
+    ];
+    const { data } = await call(await connect(fakeOuraApi(fx)), "compare_tag_impact", { tag: "travel", lookback_days: 60 });
+    expect(data.tagged_days).toBe(3);
+    const hrv = data.metrics.find((m: { metric: string }) => m.metric === "hrv");
+    expect(hrv.n_after_tag).toBe(3);
+    expect(data.notes.join(" ")).toContain("Only 3 tagged day(s)");
+  });
+
+  it("compare_tag_impact reports permissions that went missing while loading metrics", async () => {
+    const api = fakeOuraApi(monthOfData(60), {
+      missingScopes: { sleep: "daily", daily_sleep: "daily", daily_readiness: "daily" },
+    });
+    const { data } = await call(await connect(api), "compare_tag_impact", { tag: "alcohol", lookback_days: 60 });
+    expect(data.notes.join(" ")).toMatch(/"daily" permission.*Reconnect/);
+    expect(data.summary).toContain("No measurements");
+    expect(data.summary).not.toContain("no meaningful difference");
+  });
+
   it("review_activity summarises days, workouts with heart-rate handles, and sessions", async () => {
     const { data } = await call(await connect(fakeOuraApi(monthOfData())), "review_activity");
     expect(data.days).toHaveLength(7);

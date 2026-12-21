@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { addUtcDays } from "../dates";
-import { createFetcher, listByDay, localToday, userOffsetMinutes, type EnhancedTag } from "../insights/data";
+import { createFetcher, daysBetween, listByDay, localToday, userOffsetMinutes, type EnhancedTag } from "../insights/data";
 import { circularMeanMinutes, clockFromMinutes, compact, humanize, round } from "../insights/format";
 import { interpret, loadDailyMetrics, METRIC_NAMES, METRICS, type MetricName } from "../insights/metrics";
 import { fail, fetchNotes, ok, READ_ONLY, zNotes, type ToolContext } from "./common";
@@ -110,10 +110,13 @@ async function compareTag(
     return compact({ lookback, available_tags: available, notes });
   }
 
-  // A tag logged on day D affects the night that ends on D+1 and the next morning's readiness.
-  const effectDays = new Set(matching.map((tag) => addUtcDays(tag.start_day, 1)));
+  const effectDays = effectDaysFor(matching, { start, end });
   const metrics = args.metrics ?? DEFAULT_METRICS;
   const table = await loadDailyMetrics(f, { start, end }, metrics);
+  // Loading metrics can surface more caveats (missing permissions, page cap) than the tag fetch did.
+  for (const note of fetchNotes(f)) {
+    if (!notes.includes(note)) notes.push(note);
+  }
 
   const rows = metrics.map((metric) => {
     const withTag: number[] = [];
@@ -140,7 +143,7 @@ async function compareTag(
   });
 
   const tagged = Math.max(...rows.map((r) => r.n_after_tag), 0);
-  if (tagged < 5) notes.push(`Only ${tagged} tagged day(s) with data: treat differences as anecdotal.`);
+  if (tagged > 0 && tagged < 5) notes.push(`Only ${tagged} tagged day(s) with data: treat differences as anecdotal.`);
   const worse = rows.filter((r) => r.interpretation === "worse").map((r) => r.metric);
   const better = rows.filter((r) => r.interpretation === "better").map((r) => r.metric);
   const label = tagLabel(matching[0] as EnhancedTag);
@@ -153,13 +156,34 @@ async function compareTag(
     comparison_days: Math.max(...rows.map((r) => r.n_otherwise), 0),
     metrics: rows,
     summary:
-      `After "${label}" days: ` +
-      [worse.length ? `worse ${worse.join(", ")}` : null, better.length ? `better ${better.join(", ")}` : null]
-        .filter(Boolean)
-        .join("; ") +
-      (worse.length || better.length ? "." : "no meaningful difference."),
+      tagged === 0
+        ? `No measurements on the mornings after "${label}" days, so no comparison is possible.`
+        : `After "${label}" days: ` +
+          [worse.length ? `worse ${worse.join(", ")}` : null, better.length ? `better ${better.join(", ")}` : null]
+            .filter(Boolean)
+            .join("; ") +
+          (worse.length || better.length ? "." : "no meaningful difference."),
     notes,
   });
+}
+
+const MAX_TAG_SPAN_DAYS = 31;
+
+/**
+ * Mornings affected by the tags: a tag covering days D..E affects the nights ending D+1..E+1
+ * (and those mornings' readiness). Restricted to the analysis window.
+ */
+export function effectDaysFor(tags: EnhancedTag[], window: { start: string; end: string }): Set<string> {
+  const days = new Set<string>();
+  for (const tag of tags) {
+    const last = tag.end_day && tag.end_day >= tag.start_day ? tag.end_day : tag.start_day;
+    const span = Math.min(daysBetween(tag.start_day, last), MAX_TAG_SPAN_DAYS);
+    for (let i = 0; i <= span; i += 1) {
+      const day = addUtcDays(tag.start_day, i + 1);
+      if (day >= window.start && day <= window.end) days.add(day);
+    }
+  }
+  return days;
 }
 
 function avg(metric: MetricName, list: number[]): number | undefined {
